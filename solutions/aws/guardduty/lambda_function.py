@@ -7,10 +7,13 @@ import boto3
 import botocore
 import requests
 import yaml
+from forwarder import logger
 
 
 with open('config.yaml') as f:
     config = yaml.safe_load(f)
+
+log = logger(config)
 
 MANAGED_ACCOUNT_ID = config['managedAccount']['id']
 MANAGED_ACCOUNT_REGION = config['managedAccount']['region']
@@ -45,8 +48,11 @@ def lambda_handler(event, context):
     try:
         response = requests.get(url=IOC_FEED_URL, timeout=60)
         response.raise_for_status()
+    except requests.exceptions.HTTPError as e:
+        log.error(f'Failed to fetch IOCs from the feed URL. (HTTP {e.response.status_code} {e.response.reason})')
+        raise
     except requests.exceptions.RequestException as e:
-        print(f'Failed to fetch IOCs from the feed URL. ({type(e).__name__})')
+        log.error(f'Failed to fetch IOCs from the feed URL. ({type(e).__name__})')
         raise
 
     # TODO: use response.json() if your feed returns JSON
@@ -59,29 +65,32 @@ def lambda_handler(event, context):
     s3 = boto3.client('s3', region_name=MANAGED_ACCOUNT_REGION)
 
     try:
-        original = s3.get_object(
-            Bucket=BUCKET_NAME,
-            Key=f'{BUCKET_PREFIX}.sha256'
-        )['Body'].read().decode('utf-8')
-    except s3.exceptions.NoSuchKey:
-        print(f'Hash file not found: s3://{BUCKET_NAME}/{BUCKET_PREFIX}.sha256')
-        raise
+        # the hash file does not exist on the first run; treat it as empty
+        try:
+            original = s3.get_object(
+                Bucket=BUCKET_NAME,
+                Key=f'{BUCKET_PREFIX}.sha256'
+            )['Body'].read().decode('utf-8')
+        except s3.exceptions.NoSuchKey:
+            original = ''
 
-    new = hashlib.sha256(iocs.encode('utf-8')).hexdigest()
+        new = hashlib.sha256(iocs.encode('utf-8')).hexdigest()
 
-    if original == new:
-        duration = int((time.time() - start) * 1000)
-        print(f'No changes, skipped update. GuardDuty Threat IP List has {count:,} indicators. (duration: {duration} ms)')
+        if original == new:
+            duration = int((time.time() - start) * 1000)
+            log.info(
+                f'No changes, skipped update. GuardDuty Threat IP List has {count:,} indicators. (duration: {duration} ms)',
+                extra={'count': count, 'duration': duration}
+            )
 
-        return {
-            'statusCode': 200,
-            'body': json.dumps('No changes, skipped update.')
-        }
+            return {
+                'statusCode': 200,
+                'body': json.dumps('No changes, skipped update.')
+            }
 
-    try:
         s3.put_object(Bucket=BUCKET_NAME, Key=BUCKET_PREFIX, Body=iocs)
     except (botocore.exceptions.ClientError, botocore.exceptions.BotoCoreError) as e:
-        print(e)
+        log.error(e)
         raise
 
     guardduty = assume_role(service='guardduty')
@@ -114,13 +123,16 @@ def lambda_handler(event, context):
                 Activate=True
             )
     except (botocore.exceptions.ClientError, botocore.exceptions.BotoCoreError) as e:
-        print(f'Failed to update ThreatIntelSet "{GUARDDUTY_THREAT_INTEL_SET}". {e}')
+        log.error(f'Failed to update ThreatIntelSet "{GUARDDUTY_THREAT_INTEL_SET}". {e}')
         raise
 
     s3.put_object(Bucket=BUCKET_NAME, Key=f'{BUCKET_PREFIX}.sha256', Body=new)
 
     duration = int((time.time() - start) * 1000)
-    print(f'Changes detected, updated. GuardDuty Threat IP List has {count:,} indicators. (duration: {duration} ms)')
+    log.info(
+        f'Changes detected, updated. GuardDuty Threat IP List has {count:,} indicators. (duration: {duration} ms)',
+        extra={'count': count, 'duration': duration}
+    )
 
     return {
         'statusCode': 200,
@@ -146,7 +158,7 @@ def init():
     schedule = {
         'Name': SCHEDULER_NAME,
         'ScheduleExpression': expression,
-        'StartDate': datetime.now(timezone.utc) + timedelta(minutes=10),
+        'StartDate': datetime.now(timezone.utc) + timedelta(minutes=15),
         'FlexibleTimeWindow': {'Mode': 'OFF'},
         'Target': {
             'Arn': f'arn:aws:lambda:{MANAGED_ACCOUNT_REGION}:{MANAGED_ACCOUNT_ID}:function:{LAMBDA_NAME}',
@@ -161,21 +173,7 @@ def init():
         try:
             scheduler.create_schedule(**schedule)
         except (botocore.exceptions.ClientError, botocore.exceptions.BotoCoreError) as e:
-            print(f'Failed to create schedule "{SCHEDULER_NAME}". {e}')
-            raise
-        print(f'Schedule "{SCHEDULER_NAME}" created with {expression}.')
-
-    # create empty hash file in S3 if it does not exist
-    s3 = boto3.client('s3', region_name=MANAGED_ACCOUNT_REGION)
-
-    try:
-        s3.head_object(Bucket=BUCKET_NAME, Key=f"{BUCKET_PREFIX}.sha256")
-    except botocore.exceptions.ClientError as e:
-        if e.response['Error']['Code'] == '404':
-            s3.put_object(Bucket=BUCKET_NAME, Key=f"{BUCKET_PREFIX}.sha256", Body=b'')
-            print(f'Hash file "s3://{BUCKET_NAME}/{BUCKET_PREFIX}.sha256" created.')
-        else:
-            print(f'Failed to check hash file. {e}')
+            log.error(f'Failed to create schedule "{SCHEDULER_NAME}". {e}')
             raise
 
 
@@ -195,5 +193,5 @@ def assume_role(service: str):
             region_name=TARGET_ACCOUNT_REGION
         )
     except (botocore.exceptions.ClientError, botocore.exceptions.BotoCoreError) as e:
-        print(f'Failed to assume role for {service}. {e}')
+        log.error(f'Failed to assume role for {service}. {e}')
         raise
