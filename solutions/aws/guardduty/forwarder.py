@@ -70,7 +70,7 @@ def logger(config: dict):
         'bucketPrefix': managed['bucketPrefix'],
         'targetAccountId': target['id'],
         'gdThreatIntelSet': target['gdThreatIntelSet'],
-        'gdMaxIocs': target['gdMaxIocs'],
+        'maxIocs': target['maxIocs']
     }
     if config.get('webhookUrl'):
         log.addHandler(SlackHandler(config['webhookUrl'], metadata))

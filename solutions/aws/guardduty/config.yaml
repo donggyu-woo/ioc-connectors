@@ -26,8 +26,8 @@ targetAccount:
   roleName: socThreatIntelRole
 
   gdDetector: 12abc34d567e8fa901bc2d34e56789f0
-  gdMaxIocs: 50000
   gdThreatIntelSet: soc-threatIntel
+  maxIocs: 50000
 
 webhookUrl: https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX
 siemEndpointUrl: https://siem.example.com/api/v1/events

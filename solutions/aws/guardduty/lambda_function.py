@@ -35,8 +35,8 @@ TARGET_ACCOUNT_REGION = config['targetAccount']['region']
 ROLE_NAME = config['targetAccount']['roleName']
 
 GUARDDUTY_DETECTOR = config['targetAccount']['gdDetector']
-GUARDDUTY_MAX_IOCS = config['targetAccount']['gdMaxIocs']
 GUARDDUTY_THREAT_INTEL_SET = config['targetAccount']['gdThreatIntelSet']
+MAX_IOCS = config['targetAccount']['maxIocs']
 
 
 def lambda_handler(event, context):
@@ -144,7 +144,7 @@ def normalize(data: str | dict ):
     """dedupe and sort IPv4 addresses/CIDRs"""
     # TODO: adapt to your feed format (CSV, JSON, STIX) and the target service's requirements
     data = {line.strip() for line in data.splitlines() if line.strip()}
-    data = sorted(data, key=lambda ip: ipaddress.IPv4Network(ip, strict=False))[:GUARDDUTY_MAX_IOCS]
+    data = sorted(data, key=lambda ip: ipaddress.IPv4Network(ip, strict=False))[:MAX_IOCS]
     return '\n'.join(data), len(data)
 
 
