@@ -69,7 +69,6 @@ def logger(config: dict):
         'bucketName': managed['bucketName'],
         'bucketPrefix': managed['bucketPrefix'],
         'targetAccountId': target['id'],
-        'gdThreatIntelSet': target['gdThreatIntelSet'],
         'maxIocs': target['maxIocs']
     }
     if config.get('webhookUrl'):
